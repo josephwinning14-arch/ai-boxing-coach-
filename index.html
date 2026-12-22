@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101318">
+<title>AI Boxing Coach — Version 1</title>
+<style>
+:root{color-scheme:dark;--bg:#101318;--panel:#1a2029;--line:#303946;--muted:#aab4c2;--green:#43d18a;--amber:#ffbf55;--red:#ff6666}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f4f6f8;font:16px system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:920px;margin:auto;padding:18px 14px 40px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+h1{font-size:1.25rem;margin:0} .sub{color:var(--muted);font-size:.88rem;margin-top:4px}
+.pill{border:1px solid var(--line);border-radius:999px;padding:6px 10px;font-size:.75rem;color:var(--green)}
+.camera{position:relative;background:#050608;border:1px solid var(--line);border-radius:16px;overflow:hidden;aspect-ratio:4/3}
+video,canvas{position:absolute;width:100%;height:100%;inset:0;object-fit:cover;transform:scaleX(-1)}
+canvas{pointer-events:none}
+.placeholder{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:25px;color:var(--muted)}
+.controls{display:flex;gap:9px;flex-wrap:wrap;margin:12px 0}
+button,select{background:#252e3a;color:#fff;border:1px solid #3a4655;border-radius:11px;padding:12px 15px;font:inherit}
+button.primary{background:#d62828;border-color:#d62828;font-weight:700}button:disabled{opacity:.45}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px;min-width:0}
+.label{font-size:.76rem;color:var(--muted);margin-bottom:6px}.value{font-size:1.05rem;font-weight:700}
+.feedback{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:15px}
+.feedback h2{font-size:.9rem;margin:0 0 8px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+#message{font-size:1.08rem;font-weight:700;line-height:1.4}
+#detail{font-size:.88rem;color:var(--muted);margin-top:7px;line-height:1.45}
+.good{color:var(--green)}.warn{color:var(--amber)}.bad{color:var(--red)}
+.note{font-size:.82rem;color:var(--muted);line-height:1.5;margin-top:15px}
+.small{font-size:.8rem;color:var(--muted)}
+@media(min-width:650px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}.camera{aspect-ratio:16/9}}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div><h1>🥊 AI Boxing Coach</h1><div class="sub">Version 1 · Southpaw foundations</div></div>
+ <span class="pill" id="status">CAMERA OFF</span>
+</header>
+
+<div class="camera">
+ <video id="video" playsinline muted></video>
+ <canvas id="overlay"></canvas>
+ <div class="placeholder" id="placeholder">Set your phone up so your entire body is visible.<br><br>Use landscape orientation if possible.</div>
+</div>
+
+<div class="controls">
+ <button class="primary" id="start">Start camera & coach</button>
+ <button id="stop" disabled>Stop</button>
+ <button id="voice" disabled>Voice: ON</button>
+ <select id="view" aria-label="Camera view">
+  <option value="front">Front view</option><option value="side">Side view</option>
+ </select>
+</div>
+
+<div class="feedback" aria-live="polite">
+ <h2>Coach's instruction</h2>
+ <div id="message">Ready when you are. Start the camera to begin.</div>
+ <div id="detail">This first version checks visible posture landmarks. It is a training aid, not a qualified boxing coach.</div>
+</div>
+
+<div class="grid">
+ <div class="card"><div class="label">Tracking</div><div class="value" id="tracking">Waiting</div></div>
+ <div class="card"><div class="label">Stance width</div><div class="value" id="width">—</div></div>
+ <div class="card"><div class="label">Guard height</div><div class="value" id="guard">—</div></div>
+ <div class="card"><div class="label">Posture</div><div class="value" id="posture">—</div></div>
+</div>
+
+<p class="note"><strong>Setup:</strong> Put your phone on a stable surface, around waist-to-chest height, far enough away to show your head and feet. Use good lighting and clear the floor. Do not hold the phone while moving. Start with gentle stance and footwork only; no fast punches or sparring. Camera processing runs in your browser; the pose model is downloaded from Google's hosting when first loaded.</p>
+<p class="note"><strong>Important:</strong> Camera access normally requires a secure HTTPS website (or localhost). Opening this downloaded HTML directly from your phone may not grant camera access. If that happens, we can publish it to a private HTTPS page next. Do not rely on automated feedback for injury prevention or competition preparation.</p>
+</main>
+
+<script type="module">
+import { PoseLandmarker, FilesetResolver, DrawingUtils } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+const video=document.getElementById("video"), canvas=document.getElementById("overlay"), ctx=canvas.getContext("2d");
+const startBtn=document.getElementById("start"), stopBtn=document.getElementById("stop"), voiceBtn=document.getElementById("voice");
+const statusEl=document.getElementById("status"), messageEl=document.getElementById("message"), detailEl=document.getElementById("detail");
+const trackingEl=document.getElementById("tracking"), widthEl=document.getElementById("width"), guardEl=document.getElementById("guard"), postureEl=document.getElementById("posture");
+const placeholder=document.getElementById("placeholder");
+let landmarker=null, stream=null, running=false, voiceOn=true, lastSpoken="", lastSpeakAt=0, lastFeedbackAt=0, latest=null;
+const $=id=>document.getElementById(id);
+function say(text){
+ if(!voiceOn || !("speechSynthesis" in window)) return;
+ const now=Date.now(); if(text===lastSpoken && now-lastSpeakAt<5000) return;
+ if(now-lastSpeakAt<3500) return;
+ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); u.rate=1.02; u.pitch=.88; u.volume=1;
+ speechSynthesis.speak(u); lastSpoken=text; lastSpeakAt=now;
+}
+function setCoach(level,title,detail,speak=true){
+ messageEl.textContent=title; messageEl.className=level; detailEl.textContent=detail;
+ if(speak) say(title);
+}
+function fit(){if(video.videoWidth)video.parentElement.style.aspectRatio=video.videoWidth+"/"+video.videoHeight}
+video.addEventListener("resize",fit);
+function resizeCanvas(){const r=video.getBoundingClientRect();canvas.width=Math.round(r.width*devicePixelRatio);canvas.height=Math.round(r.height*devicePixelRatio)}
+window.addEventListener("resize",resizeCanvas);
+function visible(p){return p && (p.visibility===undefined || p.visibility>.45)}
+function analyse(lm){
+ const nose=lm[0], ls=lm[11], rs=lm[12], le=lm[13], re=lm[14], lw=lm[15], rw=lm[16],
+       lh=lm[23], rh=lm[24], lk=lm[25], rk=lm[26], la=lm[27], ra=lm[28];
+ const required=[nose,ls,rs,lw,rw,lh,rh,la,ra];
+ if(!required.every(visible)) return {ok:false};
+ const shoulderMid=(ls.y+rs.y)/2, hipMid=(lh.y+rh.y)/2;
+ const shoulderWidth=Math.abs(ls.x-rs.x);
+ const feetWidth=Math.abs(la.x-ra.x);
+ const stanceRatio=shoulderWidth>0?feetWidth/shoulderWidth:0;
+ const leftHandHigh=lw.y < ls.y, rightHandHigh=rw.y < rs.y;
+ const handsNearFace=Math.abs(lw.x-ls.x)<.30 && Math.abs(rw.x-rs.x)<.30;
+ const upright=Math.abs(shoulderMid-hipMid)>.10 && Math.abs(shoulderMid-hipMid)<.55;
+ const elbowsVisible=visible(le)&&visible(re);
+ const side=$("view").value==="side";
+ let issue="",detail="",level="warn";
+ if(!leftHandHigh || !rightHandHigh){issue="Bring both hands back to your guard.";detail="Keep your hands near cheek level. This is a rough landmark check, not a precise guard measurement.";level="bad";}
+ else if(!side && !handsNearFace){issue="Keep your hands closer to your cheeks.";detail="Your hands appear wide of your shoulders. Keep your guard compact.";level="warn";}
+ else if(!side && stanceRatio<1.0){issue="Set your feet a little wider.";detail="Your feet look close together relative to your shoulders. Stay balanced without forcing an exaggerated stance.";level="warn";}
+ else if(!side && stanceRatio>2.4){issue="Narrow your stance slightly.";detail="Your base looks very wide. Keep a comfortable, mobile stance.";level="warn";}
+ else if(!upright){issue="Reset your posture.";detail="Keep a natural athletic posture with soft knees. Avoid leaning or locking your legs.";level="warn";}
+ else {issue="Good. Hold your guard and stay balanced.";detail="Your visible landmarks look reasonably set. Keep breathing and move gently.";level="good";}
+ return {ok:true,issue,detail,level,stanceRatio,leftHandHigh,rightHandHigh};
+}
+function draw(result){
+ resizeCanvas();ctx.clearRect(0,0,canvas.width,canvas.height);
+ if(!result?.landmarks?.length)return;
+ const lm=result.landmarks[0], w=canvas.width,h=canvas.height;
+ const lines=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,31],[28,32]];
+ ctx.lineWidth=Math.max(2,canvas.width*.004);ctx.strokeStyle="#43d18a";ctx.fillStyle="#ffbf55";
+ for(const [a,b] of lines){if(visible(lm[a])&&visible(lm[b])){ctx.beginPath();ctx.moveTo(lm[a].x*w,lm[a].y*h);ctx.lineTo(lm[b].x*w,lm[b].y*h);ctx.stroke();}}
+ for(const p of lm){if(visible(p)){ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(3,canvas.width*.006),0,Math.PI*2);ctx.fill();}}
+}
+async function init(){
+ statusEl.textContent="LOADING MODEL";startBtn.disabled=true;
+ try{
+  const vision=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  landmarker=await PoseLandmarker.createFromOptions(vision,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",delegate:"GPU"},runningMode:"VIDEO",numPoses:1,minPoseDetectionConfidence:.55,minPosePresenceConfidence:.55,minTrackingConfidence:.55});
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:1280},height:{ideal:720}},audio:false});
+  video.srcObject=stream;await video.play();placeholder.style.display="none";fit();resizeCanvas();
+  running=true;statusEl.textContent="LIVE TRACKING";statusEl.style.color="var(--green)";
+  stopBtn.disabled=false;voiceBtn.disabled=false;voiceBtn.textContent="Voice: ON";
+  startBtn.textContent="Camera running";requestAnimationFrame(loop);
+ }catch(e){
+  statusEl.textContent="SETUP ERROR";statusEl.style.color="var(--red)";
+  setCoach("bad","Could not start the camera or pose model.",(e.message||String(e))+" Check camera permission and use an HTTPS page. If the model fails, check your internet connection.");
+  startBtn.disabled=false;
+  if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;
+ }
+}
+function loop(){
+ if(!running)return;
+ if(video.readyState>=2){
+  const now=performance.now();const result=landmarker.detectForVideo(video,now);draw(result);
+  if(result.landmarks?.length){
+   const a=analyse(result.landmarks[0]);trackingEl.textContent=a.ok?"Body detected":"Partly hidden";
+   if(a.ok){
+    widthEl.textContent=$("view").value==="side"?"Front view only":a.stanceRatio.toFixed(1)+"× shoulder width";
+    guardEl.textContent=(a.leftHandHigh&&a.rightHandHigh)?"Hands raised":"Hands too low";
+    postureEl.textContent=a.level==="good"?"Stable":"Adjust";
+    if(Date.now()-lastFeedbackAt>1800){setCoach(a.level,a.issue,a.detail);lastFeedbackAt=Date.now();}
+   }else{
+    widthEl.textContent="—";guardEl.textContent="—";postureEl.textContent="Move into view";
+    if(Date.now()-lastFeedbackAt>3500){setCoach("warn","Show your full body to the camera.","Step back until your head, hands, hips and feet are visible.",false);lastFeedbackAt=Date.now();}
+   }
+  }else{
+   trackingEl.textContent="No body detected";widthEl.textContent="—";guardEl.textContent="—";postureEl.textContent="—";
+  }
+ }
+ requestAnimationFrame(loop);
+}
+function stop(){
+ running=false;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;
+ if(landmarker){landmarker.close();landmarker=null;}
+ ctx.clearRect(0,0,canvas.width,canvas.height);placeholder.style.display="grid";
+ statusEl.textContent="CAMERA OFF";statusEl.style.color="var(--green)";
+ trackingEl.textContent="Waiting";widthEl.textContent="—";guardEl.textContent="—";postureEl.textContent="—";
+ startBtn.disabled=false;startBtn.textContent="Start camera & coach";stopBtn.disabled=true;voiceBtn.disabled=true;
+ if("speechSynthesis" in window)speechSynthesis.cancel();
+}
+startBtn.addEventListener("click",init);stopBtn.addEventListener("click",stop);
+voiceBtn.addEventListener("click",()=>{voiceOn=!voiceOn;voiceBtn.textContent="Voice: "+(voiceOn?"ON":"OFF");if(!voiceOn&&"speechSynthesis"in window)speechSynthesis.cancel();});
+window.addEventListener("pagehide",stop);
+</script>
+</body>
+</html>
