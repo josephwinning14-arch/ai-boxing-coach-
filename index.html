@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101318">
-<title>AI Boxing Coach — Version 1</title>
+<title>AI Boxing Coach — Version 4</title>
 <style>
 :root{color-scheme:dark;--bg:#101318;--panel:#1a2029;--line:#303946;--muted:#aab4c2;--green:#43d18a;--amber:#ffbf55;--red:#ff6666}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f4f6f8;font:16px system-ui,-apple-system,Segoe UI,sans-serif}
@@ -12,7 +12,8 @@ main{max-width:920px;margin:auto;padding:18px 14px 40px}
 header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
 h1{font-size:1.25rem;margin:0} .sub{color:var(--muted);font-size:.88rem;margin-top:4px}
 .pill{border:1px solid var(--line);border-radius:999px;padding:6px 10px;font-size:.75rem;color:var(--green)}
-.camera{position:relative;background:#050608;border:1px solid var(--line);border-radius:16px;overflow:hidden;aspect-ratio:4/3}
+.camera{position:relative;background:#050608;border:1px solid var(--line);border-radius:16px;overflow:hidden;aspect-ratio:4/3;height:230px;max-width:100%;margin:auto}
+.camera.min{height:1px;opacity:0;border:0}
 video,canvas{position:absolute;width:100%;height:100%;inset:0;object-fit:cover;transform:scaleX(-1)}
 canvas{pointer-events:none}
 .placeholder{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:25px;color:var(--muted)}
@@ -29,13 +30,13 @@ button.primary{background:#d62828;border-color:#d62828;font-weight:700}button:di
 .good{color:var(--green)}.warn{color:var(--amber)}.bad{color:var(--red)}
 .note{font-size:.82rem;color:var(--muted);line-height:1.5;margin-top:15px}
 .small{font-size:.8rem;color:var(--muted)}
-@media(min-width:650px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}.camera{aspect-ratio:16/9}}
+@media(min-width:650px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}.camera{height:300px}}
 </style>
 </head>
 <body>
 <main>
 <header>
- <div><h1>🥊 AI Boxing Coach</h1><div class="sub">Version 1 · Southpaw foundations</div></div>
+ <div><h1>🥊 AI Boxing Coach</h1><div class="sub">Version 4 · Demos and drills</div></div>
  <span class="pill" id="status">CAMERA OFF</span>
 </header>
 
@@ -46,6 +47,11 @@ button.primary{background:#d62828;border-color:#d62828;font-weight:700}button:di
 </div>
 
 <div class="controls">
+ <button id="cam">Hide camera</button>
+ <select id="hand" aria-label="Your stance"><option value="s">Southpaw</option><option value="o">Orthodox</option></select>
+ <select id="drill" aria-label="Drill"><option value="1">Drill: Jab</option><option value="12">Drill: Jab, cross</option><option value="112">Drill: Double jab, cross</option><option value="34">Drill: Hooks</option><option value="56">Drill: Uppercuts</option><option value="mix">Drill: Mixed combos</option></select>
+ <select id="vox" aria-label="Coach voice"></select>
+ <button class="primary" id="go" disabled>Start 60s drill</button>
  <button class="primary" id="start">Start camera & coach</button>
  <button id="stop" disabled>Stop</button>
  <button id="voice" disabled>Voice: ON</button>
@@ -53,6 +59,10 @@ button.primary{background:#d62828;border-color:#d62828;font-weight:700}button:di
   <option value="front">Front view</option><option value="side">Side view</option>
  </select>
 </div>
+
+<div class="feedback" id="stage" hidden><h2 id="stageTitle">Example</h2><canvas id="demo" width="600" height="420" style="position:static;width:100%;height:auto;transform:none"></canvas><div id="count" style="font-size:4rem;font-weight:800;text-align:center" hidden></div><button id="skip">Skip demo</button></div>
+
+<div class="feedback"><h2>Drill</h2><div class="value" id="call">Start the camera, then pick a drill.</div><div class="small" id="score">1 jab, 2 cross, 3 lead hook, 4 rear hook, 5 lead uppercut, 6 rear uppercut</div></div>
 
 <div class="feedback" aria-live="polite">
  <h2>Coach's instruction</h2>
@@ -85,12 +95,118 @@ function say(text){
  if(!voiceOn || !("speechSynthesis" in window)) return;
  const now=Date.now(); if(text===lastSpoken && now-lastSpeakAt<5000) return;
  if(now-lastSpeakAt<3500) return;
- speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); u.rate=1.02; u.pitch=.88; u.volume=1;
+ speechSynthesis.cancel(); const u=utter(text);
  speechSynthesis.speak(u); lastSpoken=text; lastSpeakAt=now;
 }
+let drill=null, lock=null;
+const arms={l:{ready:false},r:{ready:false}};
+function fillVoices(){
+ const v=speechSynthesis.getVoices().filter(v=>v.lang.startsWith("en")).sort((a,b)=>score(b)-score(a)), sel=$("vox"), old=sel.value;
+ sel.replaceChildren(...v.map(x=>new Option(x.name+" ("+x.lang+")",x.name)));if(old)sel.value=old;
+}
+const score=v=>(/GB/.test(v.lang)?4:0)+(/\bmale|daniel|ryan|george|arthur/i.test(v.name)?2:0)+(/natural|neural/i.test(v.name)?1:0);
+if("speechSynthesis"in window){speechSynthesis.addEventListener("voiceschanged",fillVoices);fillVoices()}
+function utter(t){const u=new SpeechSynthesisUtterance(t),v=speechSynthesis.getVoices().find(v=>v.name===$("vox").value);if(v){u.voice=v;u.lang=v.lang}else u.lang="en-GB";u.rate=1;u.pitch=.9;return u}
+function shout(t){if(!voiceOn||!("speechSynthesis"in window))return;speechSynthesis.cancel();speechSynthesis.speak(utter(t))}
+const d3=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+function angle(a,b,c){const x=d3(a,b),y=d3(c,b),z=d3(a,c);return Math.acos(Math.max(-1,Math.min(1,(x*x+y*y-z*z)/(2*x*y))))*180/Math.PI}
+const NAMES={1:"jab",2:"cross",3:"lead hook",4:"rear hook",5:"lead uppercut",6:"rear uppercut"};
+function punches(lm,w){
+ const t=performance.now();
+ for(const [k,S,E,W] of [["l",11,13,15],["r",12,14,16]]){
+  const arm=arms[k];
+  if(![S,E,W].every(i=>visible(lm[i]))){arm.prev=arm.m=null;continue}
+  const p={x:w[W].x-w[S].x,y:w[W].y-w[S].y,z:w[W].z-w[S].z,t},q=arm.prev;arm.prev=p;
+  if(!q)continue;
+  const speed=Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z)/((t-q.t)/1000||1), a=angle(w[S],w[E],w[W]);
+  if(!arm.m){
+   if(speed>1.2&&t>(arm.wait||0)&&d3(w[W],w[0])<.45&&a<125)arm.m={from:q,low:q.y,max:a,rise:0,side:0,high:false,t};
+   else continue;
+  }
+  const m=arm.m;
+  m.max=Math.max(m.max,a);m.low=Math.max(m.low,p.y);m.rise=Math.max(m.rise,m.low-p.y);
+  m.side=Math.max(m.side,Math.hypot(p.x-m.from.x,p.z-m.from.z));
+  if(w[E].y<w[S].y+.15)m.high=true;
+  if(speed<.7||t-m.t>400){
+   let type=0;
+   if(m.max>148&&p.y<.25)type=1;
+   else if(m.rise>.18&&m.rise>m.side*.8)type=5;
+   else if(m.side>.18&&m.high)type=3;
+   arm.m=null;
+   if(type){arm.wait=t+250;thrown(k,lm,type)}
+  }
+ }
+}
+function thrown(k,lm,type){
+ if(!drill||!drill.want)return;
+ const lead=$("hand").value==="s"?"r":"l", n=String(k===lead?type:type+1);
+ if(n!==drill.want[drill.i]){drill.wrong++;return}
+ const other=k==="l"?[16,12]:[15,11];
+ if(lm[other[0]].y>lm[other[1]].y+.03)drill.drops++;
+ drill.hits++;drill.i++;
+ if(drill.i===drill.want.length){drill.done++;drill.times.push((performance.now()-drill.at)/1000);drill.want=null;drill.next=performance.now()+1500}
+}
+let pre=null;
+function clearPre(){if(!pre)return;clearTimeout(pre.timer);cancelAnimationFrame(pre.raf);pre=null;$("stage").hidden=true;$("go").textContent="Start 60s drill"}
+function drawDemo(type,u){
+ const c=$("demo"),g=c.getContext("2d"),lead=$("hand").value==="s"?1:-1,odd=type%2,s=odd?lead:-lead;
+ const P=([x,y,z])=>[260+(x*.77+z*.64)*200,390-(y+(z*.77-x*.64)*.18)*200];
+ const line=(pts,col)=>{g.strokeStyle=col;g.lineWidth=12;g.lineCap=g.lineJoin="round";g.beginPath();pts.forEach((p,i)=>g[i?"lineTo":"moveTo"](...P(p)));g.stroke()};
+ const guard=k=>[[k*.24,1.12,.12],[k*.12,1.45,k===lead?.3:.18]];
+ const keys=type<3?[[[s*.1,1.42,.38],[s*.03,1.45,.78]]]:type<5?[[[s*.45,1.42,.15],[s*.42,1.45,.4]],[[s*.3,1.45,.42],[-s*.08,1.45,.45]]]:[[[s*.26,.95,.1],[s*.18,1.05,.3]],[[s*.18,1.22,.36],[s*.06,1.65,.42]]];
+ const f=[guard(s),...keys,guard(s)],n=Math.min(u,.999)*(f.length-1),i=Math.floor(n),m=n-i;
+ const arm=f[i].map((j,a)=>j.map((v,b)=>v+(f[i+1][a][b]-v)*m));
+ g.clearRect(0,0,c.width,c.height);
+ line([[lead*.28,0,.3],[lead*.2,.45,.22],[lead*.12,.85,0],[-lead*.12,.85,0],[-lead*.22,.45,-.12],[-lead*.3,0,-.3]],"#aab4c2");
+ line([[0,.85,0],[0,1.42,0]],"#aab4c2");line([[-.22,1.4,0],[.22,1.4,0]],"#aab4c2");
+ g.fillStyle="#aab4c2";g.beginPath();g.arc(...P([0,1.66,.03]),26,0,7);g.fill();
+ line([[-s*.22,1.4,0],...guard(-s)],"#43d18a");line([[s*.22,1.4,0],...arm],"#ff6666");
+}
+function startDrill(){
+ if(drill)return endDrill(false);
+ if(pre){clearPre();speechSynthesis?.cancel();return}
+ const v=$("drill").value,list=[...(v==="mix"?"123456":v)].map(Number),t0=performance.now();
+ pre={};$("go").textContent="Cancel";$("stage").hidden=false;$("demo").hidden=false;$("skip").hidden=false;$("count").hidden=true;
+ $("stage").scrollIntoView({behavior:"smooth",block:"center"});shout("Observe, sir.");
+ const loops=v==="mix"?1:2,total=list.length*loops*1600;
+ const frame=()=>{const e=performance.now()-t0;if(e>=total)return countdown();const n=list[Math.floor(e/1600)%list.length];
+  $("stageTitle").textContent="Example: "+NAMES[n]+" (seen from behind)";drawDemo(n,(e%1600)/1200);pre.raf=requestAnimationFrame(frame)};
+ frame();
+}
+function countdown(){
+ cancelAnimationFrame(pre.raf);$("demo").hidden=true;$("skip").hidden=true;$("count").hidden=false;$("stageTitle").textContent="Get set";
+ const steps=["Ready to begin","3","2","1"];let i=0;
+ const step=()=>{if(i===steps.length){clearPre();return beginDrill()}$("count").style.fontSize=i?"5rem":"2rem";$("count").textContent=steps[i];shout(steps[i]);pre.timer=setTimeout(step,i++?1000:1800)};
+ step();
+}
+$("skip").addEventListener("click",countdown);
+function beginDrill(){
+ drill={type:$("drill").value,end:performance.now()+60500,next:performance.now()+500,want:null,i:0,calls:0,done:0,hits:0,wrong:0,drops:0,times:[]};
+ $("go").textContent="End drill";$("score").textContent="";
+}
+function tick(){
+ if(!drill)return;const t=performance.now();
+ if(t>drill.end)return endDrill(true);
+ if(drill.want&&t-drill.at>4000){drill.want=null;drill.next=t+500}
+ if(!drill.want&&t>=drill.next&&drill.end-t>3000){
+  const m=["12","112","123","1232","56","125"];drill.want=drill.type==="mix"?m[Math.floor(Math.random()*m.length)]:drill.type;
+  drill.i=0;drill.at=t;drill.calls++;shout([...drill.want].map(c=>NAMES[c]).join(", "));
+ }
+ $("call").textContent=Math.ceil((drill.end-t)/1000)+"s · "+(drill.want?[...drill.want].join(" - "):"Guard up");
+ $("score").textContent="Combos "+drill.done+"/"+drill.calls+" · Punches "+drill.hits;
+}
+function endDrill(full){
+ const d=drill;drill=null;$("go").textContent="Start 60s drill";
+ const avg=d.times.length?(d.times.reduce((a,b)=>a+b,0)/d.times.length).toFixed(1)+"s":"n/a";
+ $("call").textContent=(full?"Round complete: ":"Stopped: ")+d.done+"/"+d.calls+" combos";
+ $("score").textContent="Punches counted "+d.hits+" · Wrong punch "+d.wrong+" · Other hand dropped "+d.drops+" · Average combo time "+avg;
+ if(full)shout("That is time, sir. You completed "+d.done+" of "+d.calls+" combinations. "+(d.drops>2?"Might I suggest keeping your other hand up.":"Rather impressive work."));
+}
+$("go").addEventListener("click",startDrill);
+$("cam").addEventListener("click",()=>{const m=video.parentElement.classList.toggle("min");$("cam").textContent=m?"Show camera":"Hide camera"});
 function setCoach(level,title,detail,speak=true){
  messageEl.textContent=title; messageEl.className=level; detailEl.textContent=detail;
- if(speak) say(title);
+ if(speak && !drill && !pre) say(title);
 }
 function fit(){if(video.videoWidth)video.parentElement.style.aspectRatio=video.videoWidth+"/"+video.videoHeight}
 video.addEventListener("resize",fit);
@@ -137,7 +253,8 @@ async function init(){
   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:1280},height:{ideal:720}},audio:false});
   video.srcObject=stream;await video.play();placeholder.style.display="none";fit();resizeCanvas();
   running=true;statusEl.textContent="LIVE TRACKING";statusEl.style.color="var(--green)";
-  stopBtn.disabled=false;voiceBtn.disabled=false;voiceBtn.textContent="Voice: ON";
+  stopBtn.disabled=false;voiceBtn.disabled=false;$("go").disabled=false;
+  navigator.wakeLock?.request("screen").then(l=>lock=l).catch(()=>{});voiceBtn.textContent="Voice: ON";
   startBtn.textContent="Camera running";requestAnimationFrame(loop);
  }catch(e){
   statusEl.textContent="SETUP ERROR";statusEl.style.color="var(--red)";
@@ -150,6 +267,8 @@ function loop(){
  if(!running)return;
  if(video.readyState>=2){
   const now=performance.now();const result=landmarker.detectForVideo(video,now);draw(result);
+  if(result.landmarks?.length&&result.worldLandmarks?.length)punches(result.landmarks[0],result.worldLandmarks[0]);
+  tick();
   if(result.landmarks?.length){
    const a=analyse(result.landmarks[0]);trackingEl.textContent=a.ok?"Body detected":"Partly hidden";
    if(a.ok){
@@ -168,6 +287,7 @@ function loop(){
  requestAnimationFrame(loop);
 }
 function stop(){
+ clearPre();if(drill)endDrill(false);$("go").disabled=true;lock?.release();lock=null;
  running=false;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;
  if(landmarker){landmarker.close();landmarker=null;}
  ctx.clearRect(0,0,canvas.width,canvas.height);placeholder.style.display="grid";
